@@ -310,3 +310,34 @@ test that runs with proxy credentials configured and checks that pages still loa
 **What I learned.** "Follow how the neighbours do it" is only safe when the neighbours face the same
 constraint. Five watchdogs registering their own listeners told me nothing about an event that two
 features must share, and the library makes that sharing impossible without saying so.
+
+### Revision 2 (2026-11-23): what building it changed
+
+**`Tools` did not need to change.** I expected to edit the `navigate` action, because it maps any
+`net::` error to "site unavailable", and a blocked redirect fails with `net::ERR_BLOCKED_BY_CLIENT`.
+Instead, the session records which frame each failed request belonged to. When its own navigation
+fails for that frame, it raises the same `ValueError("... blocked by security policy")` that the
+pre-check raises, chained from the network error. The action then reports the policy, unchanged.
+The message stays the one place agents and users already match on, and the action layer still knows
+nothing about interception.
+
+**After a blocked page-initiated navigation, the tab keeps the attempted URL.** Chrome commits its
+own error page (`chrome-error://chromewebdata/`, reading "127.0.0.1 is blocked … ERR_BLOCKED_BY_CLIENT")
+but reports the URL it tried as the tab's URL. So the agent's next state shows the disallowed URL
+next to Chrome's "blocked" text. Nothing from the disallowed host is loaded, and the server receives
+nothing, which is what acceptance criterion 2 means. My first test checked the tab URL and failed for
+this reason. It now checks the document's own `location.href` and text. I chose not to navigate the
+tab away (to `about:blank`) after a block. The error page tells the agent what happened, whereas a
+blank page would hide it. This is a known limitation for the PR description: the URL shown to the
+agent is not where the document came from.
+
+**`BrowserProfile` silently accepts settings it does not have.** Before the new field existed,
+`BrowserProfile(intercept_navigation_requests=False)` raised nothing and the value disappeared. That
+is why the red tests check the field itself, not only the behaviour. For a security setting, a typo
+being ignored is the opposite of "hard to get wrong". Changing that is out of scope here, but it is
+recorded as follow-up.
+
+**How the tests were checked for meaning.** Removing the shared handler's registration, the one
+line that keeps proxy-paused requests moving, made the proxy regression test fail with the page
+hanging until the 30 s navigation timeout. That is the availability risk named in the security
+section, and the test detects it.
