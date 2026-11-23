@@ -242,10 +242,10 @@ In the vocabulary of `docs/threat-model.md` and `docs/trust-boundaries.md`:
 | # | Assumption | Status |
 |---|---|---|
 | A1 | One `Fetch.enable` on the browser-level client (no `session_id`) pauses top-level document requests from every tab, including tabs created later | **Verified** in a spike: a tab created after enabling was paused and failed, and the server saw zero requests |
-| A2 | A main-frame request can be told apart from an iframe request in `requestPaused` (expected: `frameId` equals the page's target id) | Unverified |
-| A3 | Each redirect hop pauses again at the `Request` stage, so a `302` to a disallowed host is caught | Unverified |
-| A4 | Browser-level interception and the proxy-auth target-level `Fetch.enable` can coexist without a request being paused twice | Unverified, and the most likely to force a design change |
-| A5 | The agent's real click action, not just a script `click()`, reaches the disallowed host today | Unverified (the spike used a script click) |
+| A2 | A main-frame request can be told apart from an iframe request in `requestPaused` (expected: `frameId` equals the page's target id) | **Verified.** The main-frame request's `frameId` equals the page target id, and the iframe's does not. A continued cross-origin iframe loaded in 3 of 3 fresh sessions, but in 0 of 2 runs that came right after a click in the same session. That is unexplained, so the system tests load an iframe after a prior navigation, not only in a fresh session |
+| A3 | Each redirect hop pauses again at the `Request` stage, so a `302` to a disallowed host is caught | **Verified.** The redirect target paused as a new request (`requestId` suffix `.1`) with the main-frame `frameId`. Failing it left the disallowed server with zero requests, and the agent's navigation failed with `net::ERR_BLOCKED_BY_CLIENT` |
+| A4 | Browser-level interception and the proxy-auth target-level `Fetch.enable` can coexist without a request being paused twice | **False, in two ways.** (1) A request *is* paused twice when both levels are enabled: once on the tab's session, then again at browser level, with different request ids. (2) More importantly, `cdp-use` keeps one callback per event per client (`EventRegistry.register` assigns `self._handlers[method] = callback`), and every `CDPSession` shares the root client (`session_manager.py:469`). There can only be **one** `Fetch.requestPaused` handler in the whole browser, so a second registration silently replaces the first. See Revision 1 |
+| A5 | The agent's real click action, not just a script `click()`, reaches the disallowed host today | **Inconclusive.** Dispatching `ClickElementEvent` on the link returned click coordinates but did not navigate at all in headless Chrome, even with no policy involved, and no URL check runs on the click path. Criterion 2 is therefore tested with script-initiated navigation, which reaches the disallowed host today and is the attacker-controlled case anyway |
 
 If any of these turn out false, the revision and what it taught me will be recorded below, not
 edited out.
@@ -263,4 +263,50 @@ edited out.
 
 ## Revisions
 
-_None yet._
+### Revision 1 (2026-11-23): one owner for `Fetch.requestPaused`, in `BrowserSession`
+
+**What was wrong.** The decision said `SecurityWatchdog` would register its own `requestPaused`
+handler, following the other watchdogs that register their own CDP listeners. That works for events
+only one component cares about, such as dialogs, downloads and crashes. It does not work for
+`Fetch.requestPaused`, because:
+
+- `cdp-use` stores a single callback per event method, and all sessions share the root client. The
+  watchdog's registration and the proxy-auth registration in `_setup_proxy_auth()` would silently
+  replace each other, and whichever ran last would decide for both.
+- With an authenticated proxy, `session_manager.py` enables `Fetch` on every tab with no patterns,
+  which pauses **every** request type on that tab. The one surviving handler therefore receives
+  images, scripts and XHR as well as documents, and must resolve all of them, or the page hangs.
+
+The "Pure Fabrication, deliberately avoided for now" paragraph above assumed the ownership problem
+could be postponed. The spike shows it cannot: the platform enforces a single owner whether the
+design names one or not.
+
+**What changes.**
+
+- `BrowserSession` owns the only `Fetch.requestPaused` registration. Its handler resolves every
+  paused request on every path: it fails a request only when it is a main-frame document that the
+  policy rejects, and continues everything else. A `try/finally` makes sure no request is left
+  paused. That is the availability risk named in the security section.
+- `SecurityWatchdog` does not touch `Fetch` directly. It gives the session a decision function
+  (`url -> allowed?`, wrapping `_is_url_allowed`) when it attaches. The session enables browser-level
+  `Fetch` with the document-only pattern only when such a function is registered and
+  `intercept_navigation_requests` is on.
+- `_setup_proxy_auth()` keeps its `authRequired` handler but stops registering its own
+  "continue everything" `requestPaused` handler, because the shared handler now does that job.
+- A request paused twice (tab level, then browser level) is simply decided twice, the same way, each
+  time resolved with the `session_id` it arrived on.
+
+**Why this is better, not just necessary.** It puts CDP client management back in `session.py`,
+which is what `CLAUDE.md` asks for, so the project-style tension noted above disappears. The
+session depends on a plain callable, not on the `SecurityWatchdog` class. That avoids adding
+another edge to the existing `session.py` and `watchdog_base.py` import cycle documented in
+`docs/architecture.md`, which is dependency inversion in miniature. It also gives future
+interceptors one place to plug in.
+
+**What it costs.** `session.py` grows, and the proxy-auth code, which has no tests, has to change.
+That is now unavoidable and remains the change I am least comfortable with. It gets a regression
+test that runs with proxy credentials configured and checks that pages still load.
+
+**What I learned.** "Follow how the neighbours do it" is only safe when the neighbours face the same
+constraint. Five watchdogs registering their own listeners told me nothing about an event that two
+features must share, and the library makes that sharing impossible without saying so.
