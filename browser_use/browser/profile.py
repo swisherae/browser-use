@@ -637,6 +637,10 @@ class BrowserProfile(BrowserConnectArgs, BrowserLaunchPersistentContextArgs, Bro
 		default=False,
 		description='Block navigation to URLs containing IP addresses (both IPv4 and IPv6). When True, blocks all IP-based URLs including localhost and private networks.',
 	)
+	intercept_navigation_requests: bool = Field(
+		default=True,
+		description='Enforce allowed_domains, prohibited_domains and block_ip_addresses inside Chrome, before a top-level navigation request is sent, so a disallowed URL never reaches the network. Covers agent navigation, link clicks, script navigation, redirects and popups. Only active when one of those settings is configured. Set False to restore the older behaviour, where disallowed pages were detected after loading.',
+	)
 	keep_alive: bool | None = Field(default=None, description='Keep browser alive after agent run.')
 
 	# --- Proxy settings ---

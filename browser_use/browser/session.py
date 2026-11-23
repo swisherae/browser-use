@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 import time
+from collections.abc import Callable
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self, Union, cast, overload
@@ -598,6 +599,10 @@ class BrowserSession(BaseModel):
 	_reconnect_lock: asyncio.Lock = PrivateAttr(default_factory=asyncio.Lock)
 	_reconnect_task: asyncio.Task | None = PrivateAttr(default=None)
 	_reconnect_pending: bool = PrivateAttr(default=False)
+	# URL policy enforced before top-level navigation requests leave the browser (set by SecurityWatchdog)
+	_navigation_request_policy: Callable[[str], bool] | None = PrivateAttr(default=None)
+	# frame/target id -> URL whose request was failed by the policy, so navigate can report why it failed
+	_blocked_navigations: dict[str, str] = PrivateAttr(default_factory=dict)
 	_intentional_stop: bool = PrivateAttr(default=False)
 
 	_logger: Any = PrivateAttr(default=None)
@@ -652,6 +657,8 @@ class BrowserSession(BaseModel):
 			f'🔄 Resetting browser session (CDP: {cdp_status}, SessionManager: {session_mgr_status}, '
 			f'focus: {self.agent_focus_target_id[-4:] if self.agent_focus_target_id else "None"})'
 		)
+
+		self._blocked_navigations.clear()
 
 		# Clear session manager (which owns _targets, _sessions, _target_sessions)
 		if self.session_manager:
@@ -923,6 +930,9 @@ class BrowserSession(BaseModel):
 	async def on_NavigateToUrlEvent(self, event: NavigateToUrlEvent) -> None:
 		"""Handle navigation requests - core browser functionality."""
 		self.logger.debug(f'[on_NavigateToUrlEvent] Received NavigateToUrlEvent: url={event.url}, new_tab={event.new_tab}')
+		# Handlers run in registration order and this one is registered before SecurityWatchdog's,
+		# so the policy has to be applied here or the request would already be on the wire.
+		self._raise_if_navigation_disallowed(event.url)
 		if not self.agent_focus_target_id:
 			self.logger.warning('Cannot navigate - browser not connected')
 			return
@@ -1029,7 +1039,146 @@ class BrowserSession(BaseModel):
 					)
 				)
 				await self.event_bus.dispatch(AgentFocusChangedEvent(target_id=target_id, url=event.url))
+				# A redirect the policy failed surfaces as net::ERR_BLOCKED_BY_CLIENT, which callers
+				# would report as an unavailable site. Name the policy and the URL that was actually blocked.
+				# Pop unconditionally so an entry left by an earlier page-initiated block cannot mislabel an
+				# unrelated failure (e.g. connection refused) on the same tab.
+				blocked_url = self._blocked_navigations.pop(target_id, None)
+				if blocked_url is not None and 'ERR_BLOCKED_BY_CLIENT' in str(e):
+					raise ValueError(f'Navigation to {blocked_url} blocked by security policy') from e
 			raise
+
+	def set_navigation_request_policy(self, policy: Callable[[str], bool] | None) -> None:
+		"""Set the URL policy enforced before top-level navigation requests leave the browser.
+
+		`policy(url)` returns True when the URL may be loaded. SecurityWatchdog registers its
+		`_is_url_allowed` here when a URL policy is configured. Pass None to stop enforcing.
+		Takes effect for request interception on the next connect or reconnect.
+		"""
+		self._navigation_request_policy = policy
+
+	def _navigation_interception_active(self) -> bool:
+		return self._navigation_request_policy is not None and self.browser_profile.intercept_navigation_requests
+
+	def _raise_if_navigation_disallowed(self, url: str) -> None:
+		"""Reject an agent navigation before any CDP command is sent.
+
+		Also the only layer that sees URLs which never become network requests (javascript:, chrome://).
+		"""
+		if not self._navigation_interception_active():
+			return
+		assert self._navigation_request_policy is not None
+		if not self._navigation_request_policy(url):
+			raise ValueError(f'Navigation to {url} blocked by security policy')
+
+	async def _setup_request_interception(self) -> None:
+		"""Own the browser's single Fetch.requestPaused handler and, when a URL policy is active,
+		pause every top-level document request so the policy runs before it is sent.
+
+		Called after _setup_proxy_auth(). cdp-use keeps one callback per event, so proxy
+		authentication relies on this handler to continue the requests it pauses.
+		"""
+		assert self._cdp_client_root is not None
+		self._cdp_client_root.register.Fetch.requestPaused(self._on_fetch_request_paused)
+
+		if not self._navigation_interception_active():
+			return
+
+		proxy = self.browser_profile.proxy
+		handles_proxy_auth = bool(proxy and proxy.username and proxy.password)
+		try:
+			# One Fetch configuration per CDP session: this replaces the browser-level one set for proxy auth,
+			# so keep auth handling on. Per-tab sessions still pause everything for proxy auth (session_manager).
+			await self._cdp_client_root.send.Fetch.enable(
+				params={
+					'handleAuthRequests': handles_proxy_auth,
+					'patterns': [{'urlPattern': '*', 'resourceType': 'Document', 'requestStage': 'Request'}],
+				}
+			)
+		except Exception as e:
+			self._log_request_interception_unavailable(e)
+
+	def _log_request_interception_unavailable(self, error: Exception) -> None:
+		self.logger.warning(
+			f'⚠️ Could not enable request interception ({type(error).__name__}: {error}). '
+			'Disallowed URLs will be detected after loading instead of before the request is sent.'
+		)
+
+	def _on_fetch_request_paused(self, event: RequestPausedEvent, session_id: SessionID | None = None) -> None:
+		if not event.get('requestId'):
+			return
+		create_task_with_error_handling(
+			self._resolve_paused_request(event, session_id),
+			name='resolve_paused_request',
+			logger_instance=self.logger,
+			suppress_exceptions=True,
+		)
+
+	async def _resolve_paused_request(self, event: RequestPausedEvent, session_id: SessionID | None) -> None:
+		"""Continue or fail one paused request. Every paused request must be resolved, or the page hangs."""
+		client = self._cdp_client_root
+		if client is None:
+			return
+		request_id = event['requestId']
+		url = event['request']['url']
+		block = False
+		try:
+			block = await self._should_block_paused_request(event)
+		except Exception as e:
+			self._log_policy_check_failed(url, e)
+			block = True  # fail closed
+		finally:
+			try:
+				if block:
+					await client.send.Fetch.failRequest(
+						params={'requestId': request_id, 'errorReason': 'BlockedByClient'}, session_id=session_id
+					)
+				else:
+					await client.send.Fetch.continueRequest(params={'requestId': request_id}, session_id=session_id)
+			except Exception as e:
+				self.logger.debug(f'Resolving paused request {request_id} failed: {type(e).__name__}: {e}')
+
+		if block:
+			frame_id = event.get('frameId')
+			if frame_id:
+				self._blocked_navigations[frame_id] = url
+			self._log_blocked_request(url)
+			self.event_bus.dispatch(
+				BrowserErrorEvent(
+					error_type='NavigationBlocked',
+					message=f'Navigation blocked to disallowed URL: {url}',
+					details={'url': url, 'target_id': frame_id, 'reason': 'not_in_allowed_domains'},
+				)
+			)
+
+	def _log_policy_check_failed(self, url: str, error: Exception) -> None:
+		self.logger.warning(f'⛔️ Blocking {url}: URL policy check failed ({type(error).__name__}: {error})')
+
+	def _log_blocked_request(self, url: str) -> None:
+		self.logger.warning(f'⛔️ Blocked request to disallowed URL before it was sent: {url}')
+
+	async def _should_block_paused_request(self, event: RequestPausedEvent) -> bool:
+		"""Block only top-level documents the policy rejects. Subresources and iframes are out of scope."""
+		if not self._navigation_interception_active() or event.get('resourceType') != 'Document':
+			return False
+		assert self._navigation_request_policy is not None
+		if self._navigation_request_policy(event['request']['url']):
+			return False
+		return await self._is_top_level_frame(event.get('frameId'))
+
+	async def _is_top_level_frame(self, frame_id: str | None) -> bool:
+		"""A tab's main frame has the same id as its target; an iframe does not.
+
+		A popup's request can arrive before its target is tracked, so unknown ids are looked up in
+		Chrome before being treated as iframes. Unidentifiable frames count as top level (fail closed).
+		"""
+		if not frame_id:
+			return True
+		if self.session_manager and any(t.target_id == frame_id for t in self.session_manager.get_all_page_targets()):
+			return True
+		assert self._cdp_client_root is not None
+		targets = await self._cdp_client_root.send.Target.getTargets()
+		return any(t['targetId'] == frame_id and t['type'] in ('page', 'tab') for t in targets['targetInfos'])
 
 	async def _navigate_and_wait(
 		self,
@@ -1991,6 +2140,7 @@ class BrowserSession(BaseModel):
 
 			# Enable proxy authentication handling if configured
 			await self._setup_proxy_auth()
+			await self._setup_request_interception()
 
 			# Attach WS drop detection callback for auto-reconnection
 			self._intentional_stop = False
@@ -2128,34 +2278,14 @@ class BrowserSession(BaseModel):
 							_default(), name='auth_default', logger_instance=self.logger, suppress_exceptions=True
 						)
 
-			def _on_request_paused(event: RequestPausedEvent, session_id: SessionID | None = None):
-				# Continue all paused requests to avoid stalling the network
-				request_id = event.get('requestId') or event.get('request_id')
-				if not request_id:
-					return
-
-				async def _continue():
-					assert self._cdp_client_root
-					try:
-						await self._cdp_client_root.send.Fetch.continueRequest(
-							params={'requestId': request_id},
-							session_id=session_id,
-						)
-					except Exception:
-						pass
-
-				create_task_with_error_handling(
-					_continue(), name='request_continue', logger_instance=self.logger, suppress_exceptions=True
-				)
-
-			# Register event handler on root client
+			# Requests paused by Fetch are continued by _on_fetch_request_paused, registered in
+			# _setup_request_interception() right after this method. cdp-use keeps one callback per event
+			# on the shared root client, so registering a second requestPaused handler here would replace it.
 			try:
 				self._cdp_client_root.register.Fetch.authRequired(_on_auth_required)
-				self._cdp_client_root.register.Fetch.requestPaused(_on_request_paused)
 				if self.agent_focus_target_id:
 					cdp_session = await self.get_or_create_cdp_session(self.agent_focus_target_id, focus=False)
 					cdp_session.cdp_client.register.Fetch.authRequired(_on_auth_required)
-					cdp_session.cdp_client.register.Fetch.requestPaused(_on_request_paused)
 				self.logger.debug('Registered Fetch.authRequired handlers')
 			except Exception as e:
 				self.logger.debug(f'Failed to register authRequired handlers: {type(e).__name__}: {e}')
@@ -2254,6 +2384,7 @@ class BrowserSession(BaseModel):
 					self.logger.debug(f'🔄 Created new blank page during reconnect: {target_id[:8]}...')
 
 			await self._setup_proxy_auth()
+			await self._setup_request_interception()
 
 			self._attach_ws_drop_callback()
 		except BaseException:

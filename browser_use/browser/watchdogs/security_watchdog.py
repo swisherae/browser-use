@@ -32,6 +32,18 @@ class SecurityWatchdog(BaseWatchdog):
 		BrowserErrorEvent,
 	]
 
+	def attach_to_session(self) -> None:
+		"""Register event handlers, and give the session the policy it enforces before requests are sent.
+
+		The session owns the browser's only Fetch.requestPaused handler (cdp-use keeps one callback per
+		event), so this watchdog supplies the decision and the session applies it. Nothing is
+		registered when no URL policy is configured, so those sessions never enable request interception.
+		"""
+		super().attach_to_session()
+		profile = self.browser_session.browser_profile
+		if profile.allowed_domains or profile.prohibited_domains or profile.block_ip_addresses:
+			self.browser_session.set_navigation_request_policy(self._is_url_allowed)
+
 	async def on_NavigateToUrlEvent(self, event: NavigateToUrlEvent) -> None:
 		"""Check if navigation URL is allowed before navigation starts."""
 		# Security check BEFORE navigation
