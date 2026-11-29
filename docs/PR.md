@@ -1,7 +1,7 @@
 # Enforce `allowed_domains` before navigation requests leave the browser
 
-Related: #5099 (allowed_domains bypass via `javascript:` and `chrome://` URLs), #5293 (governance layer:
-URL allowlisting). Design note and rejected alternatives: `docs/DESIGN.md`.
+**Target branch: `0.x`.** Partially addresses #5815. Related: #5293 (URL allowlisting), #5857 (similar
+approach, see "Prior art"). Design note and rejected alternatives: `docs/DESIGN.md`.
 
 ## Problem
 
@@ -78,6 +78,22 @@ uv run pytest -v tests/ci/security/test_block_before_request.py
 uv run pytest tests/ci
 uv run pre-commit run --all-files
 ```
+
+## Prior art, and why this targets `0.x`
+
+I found these after building the change (DESIGN.md, Revision 3):
+
+- **`main` (1.0) already has this.** `Guard` in `browser_use/domains.py` uses the same browser-level
+  `Document` interception, on its own CDP connection. 1.0 also removed the files changed here, so this
+  PR is for the `0.x` line only, where #5815 is still open.
+- **#5857** proposes a similar fix for 0.x. This PR differs in three ways. It enables interception
+  once at browser level, which also catches tabs created with a URL already set, a case #5857 lists as
+  a limitation. It leaves iframes alone. It adds an opt-out setting and a policy-specific error for the
+  agent. #5857 covers more routes: landed-URL re-checks, history navigation and tab switching. If
+  maintainers prefer #5857, the browser-level `Fetch.enable` from this PR would close its stated gap.
+- **#5099:** the pre-check gates `javascript:` and `chrome://` for agent navigation. Comments on that
+  issue report those were already rejected by `_is_url_allowed`'s hostname check, so this PR does not
+  claim to fix it.
 
 ## Deliberately left out
 

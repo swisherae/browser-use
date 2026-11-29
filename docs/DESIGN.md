@@ -5,7 +5,9 @@
 | Status | Proposed, before implementation |
 | Date | 2026-11-23 |
 | Component | `browser_use/browser/watchdogs/security_watchdog.py`, `browser_use/browser/session.py`, `browser_use/browser/profile.py` |
-| Related | Upstream #5099 (allowed_domains bypass via `javascript:` and `chrome://`), #5293 (governance layer: URL allowlisting), Misuse Case 1 and trust-boundary crossing 4 in `docs/trust-boundaries.md` |
+| Addresses | Partially addresses upstream #5815 ("allowed_domains / prohibited_domains only gate agent-initiated navigation; every other route to a page skips the gate"), found after implementation, see Revision 3 |
+| Related | #5293 (governance layer: URL allowlisting), #5099 (`javascript:` and `chrome://` URLs), Misuse Case 1 and trust-boundary crossing 4 in `docs/trust-boundaries.md` |
+| Target line | browser-use 0.x (upstream branches `0.x` / `0.13.x`). Upstream 1.0 removed these files and ships an equivalent guard, see Revision 3 |
 
 ## Context
 
@@ -341,3 +343,56 @@ recorded as follow-up.
 line that keeps proxy-paused requests moving, made the proxy regression test fail with the page
 hanging until the 30 s navigation timeout. That is the availability risk named in the security
 section, and the test detects it.
+
+### Revision 3 (2026-11-29): prior art found after building
+
+I designed and built this without reading the upstream items below. I found them afterwards, while
+looking for the issue the change addresses. They change how the work should be described, not how it
+works.
+
+**The issue already existed.** #5815, opened 2026-09-15, reports the same gap: page-initiated
+navigation, redirects re-checked against the requested URL, and `window.open`. It also reports
+cross-origin iframes, history navigation and tab switching. No maintainer has replied, and it was
+marked stale on 2026-11-16. This change **partially** addresses it. It covers top-level documents
+from agent navigation, clicks, script navigation, redirects and popups. It deliberately does not
+cover iframes or re-check on tab switch. "Who asked for it" is #5815, not #5099. Two comments on
+#5099 report that its `javascript:` and `chrome://` cases were already rejected by the hostname check
+in `_is_url_allowed`. Here those URLs are only gated by the pre-check, which is a side effect, not the
+purpose.
+
+**A community PR takes a similar approach.** #5857 (open since 2026-09-20, unreviewed, marked stale
+2026-11-27) also fails disallowed `Document` requests with `BlockedByClient` and shares one
+`requestPaused` handler with proxy auth, for the same `cdp-use` reason as Revision 1. The differences:
+
+| | This change | #5857 |
+|---|---|---|
+| Where `Fetch` is enabled | Once, on the browser-level client | On each page and iframe session as it attaches, holding targets with `waitForDebuggerOnStart` |
+| Tabs created with a URL already set | Paused and blocked (assumption A1, verified) | Stated limitation: "still start loading before they can be attached" |
+| Iframes | Allowed (non-goal) | Blocked |
+| Landed-URL re-check, history navigation, tab switch | Not covered | Covered |
+| Opt-out setting, policy-specific agent error | Yes | No |
+
+**Upstream's 1.0 rewrite ships the same mechanism.** On 2026-11-05 a maintainer added `Guard` in
+`browser_use/domains.py`: a browser-level `Fetch.enable` for `Document` requests at the `Request` stage,
+failing disallowed main frames with `BlockedByClient`. It uses the same main-frame test (a page's
+target id equals its main frame id), and it lets iframes and subresources pass. Two choices differ
+from mine, and both are better:
+
+- **Its own CDP connection.** The guard does not share the agent's client, so the single-callback
+  limit in `cdp-use` never applies, and nothing the agent sends through its own connection (such as
+  `Fetch.disable`) can turn it off. **This is an alternative I did not consider.** It would have made
+  Revision 1 unnecessary and left the untested proxy-auth code alone. If I started again, this is the
+  design I would choose: a dedicated interception connection, owned by the session, with the URL
+  policy as its only client.
+- **It resets the blocked tab to `about:blank`**, and catches pages that commit without a request it
+  sees (prerender, the back/forward cache) by watching for URL changes.
+
+A maintainer's draft, #6421 (`strict_domains=True`, opt-in), extends 1.0 to filter every request type
+and private addresses.
+
+**What this means for the change.** 1.0 removed `security_watchdog.py`, `profile.py` and the session
+code this change modifies, so it cannot be merged into upstream's `main` and is not needed there. It
+applies cleanly to the 0.x line (upstream branches `0.x` and `0.13.x`, last updated late October 2026),
+where #5815 is still unfixed. An independent 1.0 design arriving at the same mechanism, pattern,
+main-frame test and scope is the strongest evidence I have that the core decision was right. The
+separate connection is the clearest thing it did better.
