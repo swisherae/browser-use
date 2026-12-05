@@ -1,0 +1,30 @@
+flowchart LR
+    DEV["Developer<br/>(primary)"]
+    subgraph SYS["browser-use (system boundary)"]
+        direction TB
+        UC1(["UC1 Look Up Information Online"])
+        UC2(["UC2 Submit Web Form"])
+        UC3(["UC3 Collect Data From Website"])
+        UC4(["UC4 Confine Browsing to Approved Sites<br/>NEW: enforced before the request is sent"])
+    end
+    LLM["AI Model Provider<br/>(supporting)"]
+    WEB["Website<br/>(supporting)"]
+    REV["Reviewer<br/>(offstage)"]
+
+    DEV --- UC1
+    DEV --- UC2
+    DEV --- UC3
+    DEV --- UC4
+    UC1 --- LLM
+    UC2 --- LLM
+    UC3 --- LLM
+    UC1 --- WEB
+    UC2 --- WEB
+    UC3 --- WEB
+    UC4 -. "«extend» when a SiteRule is set" .-> UC1
+    UC4 -. "«extend»" .-> UC2
+    UC4 -. "«extend»" .-> UC3
+    UC3 --- REV
+
+    classDef new fill:#fde68a,stroke:#b45309,color:#000
+    class UC4 new

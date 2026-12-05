@@ -1,0 +1,28 @@
+sequenceDiagram
+    participant TO as :Tools
+    participant BS as :BrowserSession
+    participant P as :NavigationRequestPolicy
+    participant CH as Chrome
+    participant A as allowed host
+    participant D as disallowed host
+
+    TO->>BS: NavigateToUrlEvent(allowed URL), via the event bus
+    BS->>P: policy(allowed URL)
+    P-->>BS: True
+    BS->>CH: Page.navigate(allowed URL)
+    CH-->>BS: Fetch.requestPaused(allowed URL, Document, frameId)
+    BS->>P: policy(allowed URL)
+    P-->>BS: True
+    BS->>CH: Fetch.continueRequest
+    CH->>A: GET allowed URL
+    A-->>CH: 302, Location is the disallowed URL
+    CH-->>BS: Fetch.requestPaused(disallowed URL, Document, same frameId)
+    BS->>P: policy(disallowed URL)
+    P-->>BS: False
+    BS->>BS: _is_top_level_frame(frameId) is True
+    BS->>CH: Fetch.failRequest(BlockedByClient)
+    BS->>BS: remember frameId and the blocked URL
+    BS->>BS: dispatch BrowserErrorEvent(NavigationBlocked)
+    CH-->>BS: navigation fails with net::ERR_BLOCKED_BY_CLIENT
+    BS-->>TO: ValueError(Navigation to the disallowed URL blocked by security policy)
+    Note over D: receives nothing

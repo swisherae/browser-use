@@ -1,0 +1,27 @@
+sequenceDiagram
+    participant AG as :Agent
+    participant BS as :BrowserSession
+    participant DW as :DOMWatchdog
+    participant DS as :DomService
+    participant MM as :MessageManager
+    participant LLM as :ChatGoogle
+    participant TO as :Tools
+    participant AW as :DefaultActionWatchdog
+
+    loop until done, or stepLimit reached
+        AG->>BS: get_browser_state_summary()
+        BS->>DW: on_BrowserStateRequestEvent(event)
+        DW->>DS: get_dom_tree()
+        DS-->>DW: EnhancedDOMTreeNode tree
+        DW-->>BS: BrowserStateSummary
+        BS-->>AG: BrowserStateSummary
+        AG->>MM: create_state_messages(state, history)
+        MM-->>AG: list of BaseMessage
+        AG->>LLM: ainvoke(messages, AgentOutput)
+        LLM-->>AG: AgentOutput(evaluation, next_goal, actions)
+        AG->>TO: act(action, browser_session)
+        TO->>AW: ClickElementEvent(node) via the event bus
+        AW-->>TO: click metadata
+        TO-->>AG: ActionResult
+    end
+    AG-->>AG: AgentHistoryList.final_result()

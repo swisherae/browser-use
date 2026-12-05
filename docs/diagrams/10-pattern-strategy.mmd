@@ -1,0 +1,31 @@
+classDiagram
+    class BaseChatModel {
+        <<Protocol>>
+        +model: str
+        +provider: str
+        +name: str
+        +supports_vision: bool
+        +ainvoke(messages, output_format) ChatInvokeCompletion
+    }
+    class ChatGoogle {
+        +model: str
+        +api_key: str
+        +provider: str
+        +ainvoke(messages, output_format) ChatInvokeCompletion
+    }
+    class ChatDeepSeek {
+        +model: str
+        +api_key: str
+        +provider: str
+        +supports_vision: bool
+        +ainvoke(messages, output_format) ChatInvokeCompletion
+    }
+    class Agent {
+        -llm: BaseChatModel
+        -_fallback_llm: BaseChatModel
+        +get_model_output(input_messages) AgentOutput
+        -_try_switch_to_fallback_llm(error) bool
+    }
+    BaseChatModel <|.. ChatGoogle
+    BaseChatModel <|.. ChatDeepSeek
+    Agent o-- BaseChatModel : llm, fallback_llm

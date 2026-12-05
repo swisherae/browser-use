@@ -1,0 +1,24 @@
+sequenceDiagram
+    participant BS as :BrowserSession
+    participant SW as :SecurityWatchdog
+    participant CDP as :CDPClient
+    participant CH as Chrome
+
+    BS->>BS: on_BrowserStartEvent(event)
+    BS->>BS: attach_all_watchdogs()
+    BS->>SW: attach_to_session()
+    alt a URL policy is configured
+        SW->>BS: set_navigation_request_policy(self._is_url_allowed)
+    end
+    BS->>BS: connect(cdp_url)
+    BS->>BS: _setup_proxy_auth()
+    BS->>BS: _setup_request_interception()
+    BS->>CDP: register.Fetch.requestPaused(_on_fetch_request_paused)
+    opt policy registered and intercept_navigation_requests is True
+        BS->>CDP: send.Fetch.enable(Document requests, Request stage)
+        CDP->>CH: Fetch.enable
+        alt Chrome refuses
+            CH-->>BS: error
+            BS->>BS: _log_request_interception_unavailable(error)
+        end
+    end

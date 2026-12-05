@@ -1,0 +1,22 @@
+stateDiagram-v2
+    [*] --> NoPolicy : BrowserSession created
+    NoPolicy --> PolicyRegistered : SecurityWatchdog attaches and a URL policy is configured
+    NoPolicy --> HandlerOnly : connect, no URL policy
+    PolicyRegistered --> OptedOut : connect, intercept_navigation_requests is False
+    PolicyRegistered --> Intercepting : connect, Fetch.enable succeeds
+    PolicyRegistered --> Degraded : connect, Fetch.enable refused
+    Intercepting --> Intercepting : reconnect, interception set up again
+    Degraded --> Intercepting : reconnect, Fetch.enable succeeds
+    HandlerOnly --> [*] : stop or kill
+    OptedOut --> [*] : stop or kill
+    Intercepting --> [*] : stop or kill
+    Degraded --> [*] : stop or kill
+
+    note right of HandlerOnly
+        The requestPaused handler exists only
+        to continue proxy-authentication pauses
+    end note
+    note right of Degraded
+        Agent navigation is still pre-checked.
+        Page navigation is not. Untested.
+    end note

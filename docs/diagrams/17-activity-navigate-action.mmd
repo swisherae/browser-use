@@ -1,0 +1,16 @@
+flowchart TB
+    S(["Tools.navigate(url)"]) --> D1["Dispatch NavigateToUrlEvent"]
+    D1 --> H1["BrowserSession.on_NavigateToUrlEvent"]
+    H1 --> Q1{"Interception active?"}
+    Q1 -- "no: no policy, or opted out" --> NAV
+    Q1 -- "yes" --> Q2{"Policy allows the URL?"}
+    Q2 -- "no" --> E1["raise ValueError:<br/>blocked by security policy"]
+    Q2 -- "yes" --> NAV["Choose or create the tab,<br/>Page.navigate, wait for load"]
+    NAV --> Q3{"Navigation failed?"}
+    Q3 -- "no" --> OK(["ActionResult: navigated"])
+    Q3 -- "yes" --> Q4{"ERR_BLOCKED_BY_CLIENT and<br/>this tab has a recorded block?"}
+    Q4 -- "yes: a redirect was blocked" --> E2["raise ValueError naming<br/>the URL actually blocked"]
+    Q4 -- "no" --> E3["re-raise the network error"]
+    E1 --> R1(["ActionResult(error):<br/>blocked by security policy"])
+    E2 --> R1
+    E3 --> R2(["ActionResult(error):<br/>navigation failed"])

@@ -1,0 +1,30 @@
+classDiagram
+    class EventBus {
+        +dispatch(event) BaseEvent
+        +on(event_type, handler) None
+    }
+    class BaseWatchdog {
+        <<abstract>>
+        +LISTENS_TO: list
+        +EMITS: list
+        +event_bus: EventBus
+        +browser_session: BrowserSession
+        +attach_handler_to_session(session, event_class, handler) None
+    }
+    class SecurityWatchdog {
+        +on_NavigateToUrlEvent(event) None
+        +on_NavigationCompleteEvent(event) None
+        -_is_url_allowed(url) bool
+    }
+    class DefaultActionWatchdog {
+        +on_ClickElementEvent(event) dict
+        +on_TypeTextEvent(event) dict
+    }
+    class Tools {
+        +act(action, browser_session) ActionResult
+    }
+    BaseWatchdog <|-- SecurityWatchdog
+    BaseWatchdog <|-- DefaultActionWatchdog
+    BaseWatchdog --> EventBus : subscribes to
+    Tools --> EventBus : dispatch(ClickElementEvent)
+    EventBus --> DefaultActionWatchdog : on_ClickElementEvent(...)

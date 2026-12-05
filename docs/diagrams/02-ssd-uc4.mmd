@@ -1,0 +1,22 @@
+sequenceDiagram
+    actor D as Developer
+    participant S as :BrowserUseSystem
+    participant W as Website
+    D->>S: setSiteRule(pattern, kind)
+    D->>S: createTask(instructions, primaryModel, backupModel)
+    D->>S: runTask(stepLimit)
+    loop until the task is done
+        alt the model chose a navigate action
+            S->>S: openUrl(url, origin = agent)
+        else page content opens a URL (link, script, redirect, popup)
+            W->>S: openUrl(url, origin = page)
+        end
+        alt a SiteRule allows the URL
+            S->>W: request url
+            W-->>S: page
+        else a SiteRule rejects it
+            S-->>S: NavigationRequest blocked, nothing sent
+        end
+    end
+    D->>S: getAnswer()
+    S-->>D: answer text, succeeded

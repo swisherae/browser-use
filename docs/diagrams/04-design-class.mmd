@@ -1,0 +1,73 @@
+classDiagram
+    class Tools {
+        +navigate(params, browser_session) ActionResult
+        +act(action, browser_session) ActionResult
+    }
+    class EventBus {
+        <<bubus>>
+        +dispatch(event) BaseEvent
+        +on(event_type, handler) None
+    }
+    class BrowserSession {
+        +browser_profile: BrowserProfile
+        +event_bus: EventBus
+        -_cdp_client_root: CDPClient
+        -_navigation_request_policy: NavigationRequestPolicy
+        -_blocked_navigations: dict~str, str~
+        +on_NavigateToUrlEvent(event) None
+        +set_navigation_request_policy(policy) None
+        -_raise_if_navigation_disallowed(url) None
+        -_setup_proxy_auth() None
+        -_setup_request_interception() None
+        -_on_fetch_request_paused(event, session_id) None
+        -_resolve_paused_request(event, session_id) None
+        -_should_block_paused_request(event) bool
+        -_is_top_level_frame(frame_id) bool
+    }
+    class BrowserProfile {
+        +allowed_domains: list~str~
+        +prohibited_domains: list~str~
+        +block_ip_addresses: bool
+        +intercept_navigation_requests: bool
+        +proxy: ProxySettings
+    }
+    class BaseWatchdog {
+        <<abstract>>
+        +browser_session: BrowserSession
+        +event_bus: EventBus
+        +attach_to_session() None
+    }
+    class SecurityWatchdog {
+        +attach_to_session() None
+        +on_NavigateToUrlEvent(event) None
+        +on_NavigationCompleteEvent(event) None
+        +on_TabCreatedEvent(event) None
+        -_is_url_allowed(url) bool
+        -_host_is_within_domain(host, domain, scheme) bool
+    }
+    class NavigationRequestPolicy {
+        <<callable>>
+        +#95;#95;call#95;#95;(url: str) bool
+    }
+    class CDPClient {
+        <<cdp-use>>
+        +send_Fetch_enable(params)
+        +send_Fetch_continueRequest(params, session_id)
+        +send_Fetch_failRequest(params, session_id)
+        +register_Fetch_requestPaused(callback)
+    }
+    class BrowserErrorEvent {
+        +error_type: str
+        +message: str
+        +details: dict
+    }
+    Tools ..> EventBus : dispatches NavigateToUrlEvent
+    BrowserSession *-- EventBus
+    BrowserSession o-- BrowserProfile
+    BrowserSession --> CDPClient : owns the only requestPaused handler
+    BrowserSession --> NavigationRequestPolicy : consults
+    BaseWatchdog <|-- SecurityWatchdog
+    BaseWatchdog --> BrowserSession
+    SecurityWatchdog ..|> NavigationRequestPolicy : provides _is_url_allowed
+    BrowserSession ..> BrowserErrorEvent : publishes NavigationBlocked
+    note for BrowserSession "NEW: the two private fields and the six methods from set_navigation_request_policy down, except _setup_proxy_auth. CHANGED: on_NavigateToUrlEvent, _setup_proxy_auth"

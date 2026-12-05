@@ -1,0 +1,10 @@
+stateDiagram-v2
+    [*] --> Sent : any origin, nothing checked yet
+    Sent --> Loaded
+    Loaded --> CheckedLate : agent navigation only, SecurityWatchdog runs after the load
+    Loaded --> PopupClosed : popup, the new tab is closed afterwards
+    Loaded --> [*] : link, script or redirect, never checked
+    CheckedLate --> AboutBlank : URL rejected, the tab is reset
+    CheckedLate --> [*] : URL allowed
+    AboutBlank --> [*]
+    PopupClosed --> [*]

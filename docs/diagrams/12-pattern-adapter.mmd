@@ -1,0 +1,22 @@
+classDiagram
+    class BaseMessage {
+        +role: str
+        +content: str
+    }
+    class DeepSeekMessageSerializer {
+        +serialize(message) MessageDict
+        +serialize_messages(messages) list
+    }
+    class GoogleMessageSerializer {
+        +serialize_messages(messages) tuple
+    }
+    class ChatDeepSeek {
+        +ainvoke(messages, output_format) ChatInvokeCompletion
+    }
+    class AsyncOpenAI {
+        <<vendor SDK>>
+        +create(model, messages) Response
+    }
+    ChatDeepSeek --> DeepSeekMessageSerializer : serialize_messages(messages)
+    DeepSeekMessageSerializer --> BaseMessage : adapts
+    ChatDeepSeek --> AsyncOpenAI : sends adapted messages

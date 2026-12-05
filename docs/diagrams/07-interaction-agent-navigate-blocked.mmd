@@ -1,0 +1,15 @@
+sequenceDiagram
+    participant TO as :Tools
+    participant EB as :EventBus
+    participant BS as :BrowserSession
+    participant P as :NavigationRequestPolicy
+
+    TO->>EB: dispatch(NavigateToUrlEvent(url))
+    EB->>BS: on_NavigateToUrlEvent(event)
+    BS->>BS: _raise_if_navigation_disallowed(url)
+    BS->>P: policy(url)
+    P-->>BS: False
+    BS-->>EB: raise ValueError(Navigation to url blocked by security policy)
+    EB-->>TO: event_result() re-raises
+    TO-->>TO: ActionResult(error = ...blocked by security policy)
+    Note over BS: No CDP command was sent

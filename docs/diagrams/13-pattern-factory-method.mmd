@@ -1,0 +1,27 @@
+classDiagram
+    class get_llm_by_name {
+        <<function>>
+        +get_llm_by_name(model_name) BaseChatModel
+    }
+    class PROVIDER_FACTORIES {
+        <<dict, 9 entries>>
+        +openai: _create_openai
+        +google: _create_google
+        +anthropic: _create_anthropic
+        +deepseek: _create_deepseek
+    }
+    class ProviderCreator {
+        <<callable>>
+        +#95;#95;call#95;#95;(model, model_part) BaseChatModel
+    }
+    class BaseChatModel {
+        <<Protocol>>
+        +ainvoke(messages, output_format) ChatInvokeCompletion
+    }
+    class ChatGoogle
+    class ChatDeepSeek
+    get_llm_by_name --> PROVIDER_FACTORIES : looks up the provider
+    PROVIDER_FACTORIES o-- ProviderCreator
+    ProviderCreator ..> BaseChatModel : creates
+    BaseChatModel <|.. ChatGoogle
+    BaseChatModel <|.. ChatDeepSeek

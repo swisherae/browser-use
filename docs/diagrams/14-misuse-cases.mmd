@@ -1,0 +1,43 @@
+flowchart LR
+    DEV(["Developer"])
+    subgraph SYS["browser-use (system boundary)"]
+        direction TB
+        UC1(["UC1 Look Up Information Online"])
+        UC2(["UC2 Submit Web Form"])
+        UC3(["UC3 Collect Data From Website"])
+        UC4(["UC4 Confine Browsing to Approved Sites"])
+        C2(["C2 Redact Secrets in Messages<br/>MessageManager"])
+        C3(["C3 Enforce Step Limit<br/>Agent"])
+        C5(["C5 Turn Off Screenshots While Secrets Are Set<br/>Agent, A5"])
+    end
+    subgraph THREAT["Attacker goals"]
+        direction TB
+        M1(["M1 Bypass the Allowed-Domain Check"])
+        M2(["M2 Exfiltrate Data in a Blocked URL"])
+        M3(["M3 Read a Secret From the Screenshot"])
+        M4(["M4 Steer the Agent With Injected Page Text"])
+    end
+    ATK(["Malicious Web Page"])
+
+    DEV --> UC1
+    DEV --> UC2
+    DEV --> UC3
+    DEV --> UC4
+    ATK --> M1
+    ATK --> M2
+    ATK --> M3
+    ATK --> M4
+    M1 -. threatens .-> UC4
+    M2 -. threatens .-> UC3
+    M3 -. threatens .-> UC2
+    M4 -. threatens .-> UC1
+    UC4 -. "mitigates, top-level pages" .-> M2
+    UC4 -. "partly mitigates" .-> M1
+    C2 -. "partly mitigates" .-> M3
+    C5 -. "mitigates" .-> M3
+    C3 -. limits .-> M4
+
+    classDef misuse fill:#f8d7da,stroke:#842029,color:#842029
+    classDef control fill:#d1e7dd,stroke:#0f5132,color:#0f5132
+    class M1,M2,M3,M4 misuse
+    class UC4,C2,C3,C5 control

@@ -1,0 +1,31 @@
+flowchart TB
+    subgraph CH["Chrome"]
+        A1(["A top-level navigation starts:<br/>agent, link, script, redirect or popup"])
+        A2["Pause the document request<br/>before sending it"]
+        A3["Send the request"]
+        A4["Commit Chrome's blocked error page<br/>net::ERR_BLOCKED_BY_CLIENT"]
+        A5(["Page loads"])
+        A6(["Navigation ends on the error page"])
+    end
+    subgraph BS["BrowserSession"]
+        B1["_on_fetch_request_paused:<br/>schedule _resolve_paused_request"]
+        B2{"Interception active and<br/>resourceType is Document?"}
+        B3{"_is_top_level_frame(frameId)?"}
+        B4["Fetch.continueRequest"]
+        B5["Fetch.failRequest(BlockedByClient)"]
+        B6["Remember frameId and URL, log,<br/>publish BrowserErrorEvent(NavigationBlocked)"]
+    end
+    subgraph POL["URL policy: SecurityWatchdog._is_url_allowed"]
+        P1{"Allowed?"}
+    end
+
+    A1 --> A2 --> B1 --> B2
+    B2 -- "no" --> B4
+    B2 -- "yes" --> P1
+    P1 -- "allowed" --> B4
+    P1 -- "rejected" --> B3
+    P1 -- "raised: fail closed" --> B5
+    B3 -- "no: an iframe" --> B4
+    B3 -- "yes, or unknown: fail closed" --> B5
+    B4 --> A3 --> A5
+    B5 --> B6 --> A4 --> A6

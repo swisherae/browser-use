@@ -1,0 +1,68 @@
+flowchart TD
+    subgraph entry["Entry points"]
+        EX["examples/"]
+        CLI["cli.py, skill_cli/"]
+        MCP["mcp/<br/>server.py, client.py"]
+    end
+    subgraph decide["Decision layer"]
+        AG["agent/<br/>service.py: Agent, views.py"]
+        MM["agent/message_manager/<br/>MessageManager"]
+    end
+    subgraph act["Action layer"]
+        TO["tools/<br/>service.py: Tools, registry/"]
+    end
+    subgraph browser["Browser layer"]
+        BS["browser/session.py: BrowserSession<br/>CHANGED: pre-check, owns Fetch interception"]
+        PR["browser/profile.py: BrowserProfile<br/>CHANGED: intercept_navigation_requests"]
+        SW["watchdogs/security_watchdog.py<br/>CHANGED: supplies the URL policy"]
+        WD["watchdogs/: 13 other watchdogs"]
+        AC["actor/<br/>page.py, mouse.py, element.py"]
+    end
+    subgraph page["Page layer"]
+        DOM["dom/<br/>DomService, serializer/"]
+    end
+    subgraph model["Model layer"]
+        LLM["llm/base.py: BaseChatModel<br/>llm/models.py: provider registry"]
+        PROV["16 provider packages<br/>google, anthropic, openai, deepseek, ..."]
+    end
+    subgraph shared["Cross-cutting"]
+        CFG["config.py, logging_config.py, utils.py"]
+        TEL["telemetry/"]
+        FS["filesystem/"]
+    end
+    subgraph outside["Outside the codebase"]
+        BUS["bubus EventBus"]
+        CDP["cdp-use, websocket to Chrome"]
+        API["provider HTTP APIs"]
+        PH["PostHog, EU host"]
+    end
+
+    EX --> AG
+    CLI --> AG
+    MCP --> AG
+    AG --> MM
+    AG --> TO
+    AG --> LLM
+    TO --> BS
+    TO --> DOM
+    TO -. "imports ActionModel, ActionResult" .-> AG
+    BS --> PR
+    BS --> SW
+    BS --> WD
+    BS --> AC
+    BS --> DOM
+    WD --> DOM
+    LLM --> PROV
+    AG -. "also imports directly" .-> BS
+    AG -. "also imports directly" .-> DOM
+    SW -. "set_navigation_request_policy(callable)" .-> BS
+    BS == "Page.navigate, NEW: Fetch.enable and requestPaused" ==> CDP
+    BS -. "events" .-> BUS
+    WD -. "events" .-> BUS
+    PROV -. "calls" .-> API
+    TEL -. "on by default" .-> PH
+    AG -.-> shared
+    BS -.-> shared
+
+    classDef changed fill:#fde68a,stroke:#b45309,color:#000
+    class BS,PR,SW changed

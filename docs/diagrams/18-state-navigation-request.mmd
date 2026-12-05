@@ -1,0 +1,14 @@
+stateDiagram-v2
+    [*] --> Requested : agent, page, redirect or popup opens a URL
+    Requested --> Rejected : agent origin and the pre-check fails
+    Requested --> Paused : Chrome pauses the document request
+    Paused --> Deciding : BrowserSession asks the policy
+    Deciding --> Continued : allowed, or an iframe
+    Deciding --> Failed : rejected top-level frame, or the check raised
+    Continued --> Sent
+    Sent --> Paused : the response redirects, so the next hop pauses again
+    Sent --> Loaded
+    Failed --> ErrorPage : Chrome shows ERR_BLOCKED_BY_CLIENT
+    Rejected --> [*]
+    Loaded --> [*]
+    ErrorPage --> [*]
